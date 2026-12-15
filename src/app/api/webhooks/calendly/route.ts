@@ -6,6 +6,8 @@ import {
   sendFirmIntegrationAlertEmail,
 } from "@/lib/resend";
 import { deliverAppointmentNoteToSmokeball } from "@/lib/smokeball/appointment-note";
+import { recordAppointmentBookedEvent } from "@/lib/analytics/events";
+import { isCalendlyAttributionToken } from "@/lib/analytics/placement";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -75,7 +77,17 @@ export async function POST(req: NextRequest) {
   }
 
   const invitee = body.payload;
-  const sessionId = invitee.tracking?.utm_content ?? null;
+  const utmContent = invitee.tracking?.utm_content?.trim() || null;
+
+  await recordAppointmentBookedEvent({
+    inviteeUri: invitee.uri,
+    utmContent,
+  });
+
+  // Opaque attr_* tokens carry placement attribution only and never expose or
+  // resolve a raw sessionId for Smokeball matter lookup.
+  const sessionId =
+    utmContent && !isCalendlyAttributionToken(utmContent) ? utmContent : null;
   const intake = sessionId ? await getIntake(sessionId) : null;
 
   try {

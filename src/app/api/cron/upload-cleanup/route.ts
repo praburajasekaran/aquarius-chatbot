@@ -25,8 +25,11 @@ export async function GET(request: NextRequest) {
 
   do {
     const page = await list({ cursor, limit: 1000 });
+    // Monthly analytics archives live indefinitely in the same Blob store.
     const stale = page.blobs.filter(
-      (b) => new Date(b.uploadedAt).getTime() < cutoff
+      (b) =>
+        !b.pathname.startsWith("analytics-archive/") &&
+        new Date(b.uploadedAt).getTime() < cutoff
     );
     if (stale.length) {
       await del(stale.map((b) => b.url));

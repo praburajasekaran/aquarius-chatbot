@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   sendBookingNotificationEmail: vi.fn(),
   sendFirmIntegrationAlertEmail: vi.fn(),
   deliverAppointmentNoteToSmokeball: vi.fn(),
+  recordAppointmentBookedEvent: vi.fn(),
 }));
 
 vi.mock("@/lib/intake", () => ({
@@ -19,6 +20,10 @@ vi.mock("@/lib/resend", () => ({
 
 vi.mock("@/lib/smokeball/appointment-note", () => ({
   deliverAppointmentNoteToSmokeball: mocks.deliverAppointmentNoteToSmokeball,
+}));
+
+vi.mock("@/lib/analytics/events", () => ({
+  recordAppointmentBookedEvent: mocks.recordAppointmentBookedEvent,
 }));
 
 import { POST } from "@/app/api/webhooks/calendly/route";
@@ -81,12 +86,17 @@ describe("Calendly webhook Smokeball appointment note", () => {
     mocks.sendBookingNotificationEmail.mockResolvedValue(undefined);
     mocks.sendFirmIntegrationAlertEmail.mockResolvedValue(undefined);
     mocks.deliverAppointmentNoteToSmokeball.mockResolvedValue("ok");
+    mocks.recordAppointmentBookedEvent.mockResolvedValue(true);
   });
 
-  it("delivers an appointment-note Zap when a session tracking value exists", async () => {
+  it("delivers an appointment-note Zap and records appointment_booked when a session tracking value exists", async () => {
     const res = await POST(signedRequest(payload()));
 
     expect(res.status).toBe(200);
+    expect(mocks.recordAppointmentBookedEvent).toHaveBeenCalledWith({
+      inviteeUri: "https://api.calendly.com/invitees/inv-1",
+      utmContent: "sess-1",
+    });
     expect(mocks.deliverAppointmentNoteToSmokeball).toHaveBeenCalledWith({
       sessionId: "sess-1",
       clientName: "Taylor Smith",
@@ -110,5 +120,20 @@ describe("Calendly webhook Smokeball appointment note", () => {
         clientEmail: "taylor@example.com",
       })
     );
+  });
+
+  it("records appointment_booked for opaque attr_* tokens without treating them as raw Smokeball session IDs", async () => {
+    const opaqueToken = `attr_${"a".repeat(32)}`;
+    const res = await POST(
+      signedRequest(payload({ tracking: { utm_content: opaqueToken } })),
+    );
+
+    expect(res.status).toBe(200);
+    expect(mocks.recordAppointmentBookedEvent).toHaveBeenCalledWith({
+      inviteeUri: "https://api.calendly.com/invitees/inv-1",
+      utmContent: opaqueToken,
+    });
+    expect(mocks.getIntake).not.toHaveBeenCalled();
+    expect(mocks.deliverAppointmentNoteToSmokeball).not.toHaveBeenCalled();
   });
 });

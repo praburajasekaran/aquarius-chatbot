@@ -74,3 +74,10 @@ export const clientErrorLimiter = new Ratelimit({
   prefix: "client-error-rl:ip",
   analytics: true,
 });
+
+export const analyticsSummaryLimiter = new Ratelimit({
+  redis,
+  limiter: Ratelimit.slidingWindow(30, "1 m"),
+  prefix: "analytics-summary-rl:ip",
+  analytics: true,
+});

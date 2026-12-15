@@ -11,6 +11,14 @@
     {
       "path": "/api/cron/ops-report",
       "schedule": "30 10 * * 5"
+    },
+    {
+      "path": "/api/cron/analytics-archive",
+      "schedule": "0 1 1 * *"
+    },
+    {
+      "path": "/api/cron/analytics-report",
+      "schedule": "0 0 * * 1"
     }
   ]
 }

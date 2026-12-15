@@ -8,6 +8,7 @@ import { validateEmail, validatePhone } from "@/lib/validators";
 import { scheduleEmailReminder } from "@/lib/email-reminders/dispatch";
 import { logActivity } from "@/lib/digest/activity-log";
 import { getLeadSourceUrl } from "@/lib/lead-source";
+import { recordEnquiryReferredEvent } from "@/lib/analytics/events";
 
 // Defense-in-depth caps. The model can pass arbitrary strings here (it's a
 // tool call, not a server-validated form) so we re-validate before any of
@@ -93,6 +94,8 @@ export const selectUrgency = tool({
           "I couldn't securely save your details, so I can't take payment yet. Please try again in a moment, or call Aquarius Lawyers directly.",
       } as const;
     }
+
+    await recordEnquiryReferredEvent({ sessionId, urgency });
 
     try {
       await sendClientInquiryEmail({

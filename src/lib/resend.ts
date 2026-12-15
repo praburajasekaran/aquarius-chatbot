@@ -6,6 +6,7 @@ import FirmBookingNotificationEmail from "@/lib/email/templates/firm-booking-not
 import FirmIntegrationAlertEmail from "@/lib/email/templates/firm-integration-alert";
 import FirmLeadEmail from "@/lib/email/templates/firm-lead";
 import FirmTranscriptEmail from "@/lib/email/templates/firm-transcript";
+import { createCalendlyAttributionToken } from "@/lib/analytics/placement";
 
 // Lazily initialized so that a missing RESEND_API_KEY at module load time
 // doesn't crash routes that import this file without ever sending email.
@@ -177,7 +178,9 @@ export async function sendClientInquiryEmail({
   if (!calendlyUrl) {
     throw new Error("CALENDLY_BOOKING_URL not set");
   }
-  const calendlyPrefillUrl = `${calendlyUrl}?name=${encodeURIComponent(clientName)}&email=${encodeURIComponent(clientEmail)}`;
+  const attributionToken = createCalendlyAttributionToken(sessionId);
+  const separator = calendlyUrl.includes("?") ? "&" : "?";
+  const calendlyPrefillUrl = `${calendlyUrl}${separator}name=${encodeURIComponent(clientName)}&email=${encodeURIComponent(clientEmail)}&utm_content=${encodeURIComponent(attributionToken)}`;
 
   const subjectMatterLabel =
     urgency === "urgent"

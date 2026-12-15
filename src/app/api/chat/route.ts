@@ -22,6 +22,10 @@ import {
   normalizeLeadSourceUrl,
   persistLeadSourceUrl,
 } from "@/lib/lead-source";
+import {
+  classifyPlacement,
+  persistSessionPlacement,
+} from "@/lib/analytics/placement";
 
 export const maxDuration = 30;
 
@@ -193,6 +197,7 @@ export async function POST(req: Request) {
         err: err instanceof Error ? err.message : String(err),
       });
     }
+    await persistSessionPlacement(sessionId, classifyPlacement(leadSourceUrl));
   }
 
   await logUnmatchedVisitorQuestion(messages, sessionId);
@@ -230,7 +235,7 @@ export async function POST(req: Request) {
   });
 
   const response = result.toUIMessageStreamResponse();
-  if (await recordChatStart(sessionId, messages)) {
+  if (await recordChatStart(sessionId, messages, leadSourceUrl)) {
     response.headers.set("X-Chat-Started", "1");
     after(async () => {
       try {

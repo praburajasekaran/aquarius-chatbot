@@ -2,20 +2,38 @@ import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "@/lib/tools";
 
-const { starts, zadd } = vi.hoisted(() => {
+const { starts, meta, kv, evalFn, setFn, getFn } = vi.hoisted(() => {
   const starts = new Map<string, number>();
+  const meta = new Map<string, string>();
+  const kv = new Map<string, unknown>();
   return {
     starts,
-    zadd: vi.fn(async (key: string, _options: unknown, entry: { member: string; score: number }) => {
-      const id = `${key}:${entry.member}`;
+    meta,
+    kv,
+    evalFn: vi.fn(async (_script: string, keys: string[], args: string[]) => {
+      const [zsetKey, metaKey] = keys;
+      const [scoreStr, member, metaJson] = args;
+      const id = `${zsetKey}:${member}`;
       if (starts.has(id)) return 0;
-      starts.set(id, entry.score);
+      starts.set(id, Number(scoreStr));
+      meta.set(`${metaKey}:${member}`, metaJson);
       return 1;
     }),
+    setFn: vi.fn(async (key: string, value: unknown) => {
+      kv.set(key, value);
+      return "OK";
+    }),
+    getFn: vi.fn(async (key: string) => kv.get(key) ?? null),
   };
 });
 
-vi.mock("@/lib/kv", () => ({ redis: { zadd } }));
+vi.mock("@/lib/kv", () => ({
+  redis: { eval: evalFn, set: setFn, get: getFn },
+}));
+
+vi.mock("@/lib/ops-events", () => ({
+  logOpsEventSoon: vi.fn(),
+}));
 
 import { recordChatStart } from "@/lib/chat-starts";
 
@@ -26,6 +44,9 @@ const firstMessage: ChatMessage[] = [
 describe("chat starts", () => {
   beforeEach(() => {
     starts.clear();
+    meta.clear();
+    kv.clear();
+    vi.clearAllMocks();
     vi.stubEnv("VERCEL_ENV", "production");
     vi.spyOn(Date, "now").mockReturnValue(1792490400000);
   });
@@ -35,18 +56,29 @@ describe("chat starts", () => {
     vi.unstubAllEnvs();
   });
 
-  it("counts concurrent first-message requests once and preserves the first timestamp", async () => {
-    expect(await Promise.all([
-      recordChatStart("s_one", firstMessage),
-      recordChatStart("s_one", firstMessage),
-    ])).toEqual([true, false]);
+  it("counts concurrent first-message requests once, preserves the first timestamp, and stores placement enum", async () => {
+    expect(
+      await Promise.all([
+        recordChatStart(
+          "s_one",
+          firstMessage,
+          "https://aquariuscriminaldefence.com.au/bail-help",
+        ),
+        recordChatStart(
+          "s_one",
+          firstMessage,
+          "https://aquariuslawyers.com.au/other",
+        ),
+      ]),
+    ).toEqual([true, false]);
     vi.mocked(Date.now).mockReturnValue(1792490500000);
     expect(await recordChatStart("s_one", firstMessage)).toBe(false);
     expect([...starts.values()]).toEqual([1792490400000]);
-    expect(zadd).toHaveBeenCalledWith("analytics:chat-starts:production", { nx: true }, {
-      member: createHash("sha256").update("s_one").digest("hex"),
-      score: 1792490400000,
-    });
+
+    const member = createHash("sha256").update("s_one").digest("hex");
+    expect(
+      meta.get(`analytics:chat-starts:production:meta:${member}`),
+    ).toBe(JSON.stringify({ p: "criminal_defence" }));
   });
 
   it("counts a new conversation separately", async () => {
@@ -58,13 +90,17 @@ describe("chat starts", () => {
   it("ignores opens, blank text, missing sessions, and resumed conversations", async () => {
     expect(await recordChatStart("s_empty", [])).toBe(false);
     expect(await recordChatStart(undefined, firstMessage)).toBe(false);
-    expect(await recordChatStart("s_blank", [
-      { id: "u1", role: "user", parts: [{ type: "text", text: "  " }] },
-    ])).toBe(false);
-    expect(await recordChatStart("s_resumed", [
-      ...firstMessage,
-      { id: "u2", role: "user", parts: [{ type: "text", text: "What does it cost?" }] },
-    ])).toBe(false);
+    expect(
+      await recordChatStart("s_blank", [
+        { id: "u1", role: "user", parts: [{ type: "text", text: "  " }] },
+      ]),
+    ).toBe(false);
+    expect(
+      await recordChatStart("s_resumed", [
+        ...firstMessage,
+        { id: "u2", role: "user", parts: [{ type: "text", text: "What does it cost?" }] },
+      ]),
+    ).toBe(false);
     expect(starts.size).toBe(0);
   });
 
@@ -75,13 +111,15 @@ describe("chat starts", () => {
     vi.stubEnv("VERCEL_ENV", undefined);
     expect(await recordChatStart("s_one", firstMessage)).toBe(true);
     expect([...starts.keys()].map((key) => key.split(":")[2])).toEqual([
-      "production", "preview", "development",
+      "production",
+      "preview",
+      "development",
     ]);
   });
 
   it("does not stop a chat when Redis is unavailable", async () => {
     const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
-    zadd.mockRejectedValueOnce(new Error("Redis unavailable"));
+    evalFn.mockRejectedValueOnce(new Error("Redis unavailable"));
     expect(await recordChatStart("s_one", firstMessage)).toBe(false);
     expect(warning).toHaveBeenCalledOnce();
     expect(await recordChatStart("s_one", firstMessage)).toBe(true);
