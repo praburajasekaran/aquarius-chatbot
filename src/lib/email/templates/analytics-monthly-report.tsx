@@ -23,14 +23,9 @@ import {
   type WindowCoverage,
 } from "@/lib/analytics/coverage";
 
-export type IstCompanionPlacement =
-  | "bottom-reconciliation"
-  | "inline-beside-sydney";
-
 export interface AnalyticsMonthlyReportEmailProps {
   summary: AnalyticsSummaryResponse;
   month: string;
-  istCompanionPlacement?: IstCompanionPlacement;
 }
 
 const PLACEMENT_LABELS: Record<AnalyticsReadPlacement, string> = {
@@ -229,6 +224,19 @@ function formatMetricCell(count: number, status: CoverageStatus): string {
   return String(count);
 }
 
+function formatRateLabel(
+  rate: string | null,
+  denominatorLabel: string,
+  numeratorCoverage: CoverageStatus,
+  denominatorCoverage: CoverageStatus,
+): string {
+  if (rate) return `${rate} of ${denominatorLabel}`;
+  if (numeratorCoverage === "full" && denominatorCoverage === "full") {
+    return "—";
+  }
+  return "— (rate requires full-month coverage)";
+}
+
 function buildExecutiveSummary(
   monthLabel: string,
   primary: TimezoneReportBlock,
@@ -370,7 +378,6 @@ function renderIstCompanionBlock(
 export default function AnalyticsMonthlyReportEmail({
   summary,
   month,
-  istCompanionPlacement = "bottom-reconciliation",
 }: AnalyticsMonthlyReportEmailProps) {
   const { primary, companionIst, range, backfill } = summary;
   const monthLabel = formatMonthLabel(month);
@@ -415,11 +422,22 @@ export default function AnalyticsMonthlyReportEmail({
     }),
   );
 
-  const hasPartialMetric =
-    coverage.chat_started === "partial" ||
+  const hasPartialChat = coverage.chat_started === "partial";
+  const hasPartialDownstream =
+    coverage.placement_split === "partial" ||
     coverage.enquiry_referred === "partial" ||
     coverage.payment_completed === "partial" ||
     coverage.appointment_booked === "partial";
+  const hasPartialMetric = hasPartialChat || hasPartialDownstream;
+
+  const partialFootnote =
+    hasPartialDownstream && hasPartialChat
+      ? `* Partial month: full-funnel tracking began ${fullFunnelCutoverLabel} and conversations started tracking began ${chatCutoverLabel}. Earlier activity in ${monthLabel} is not tracked and is not zero. Conversion rates show — until full-month coverage is available.`
+      : hasPartialDownstream
+        ? `* Partial month: tracked from ${fullFunnelCutoverLabel}. Earlier activity in ${monthLabel} is not tracked and is not zero. Conversion rates show — until full-month coverage is available.`
+        : hasPartialChat
+          ? `* Partial month: conversations started tracked from ${chatCutoverLabel}. Earlier activity in ${monthLabel} is not tracked and is not zero. Conversion rates show — until full-month coverage is available.`
+          : null;
 
   const hasUntrackedMetric =
     coverage.chat_started === "untracked" ||
@@ -514,9 +532,12 @@ export default function AnalyticsMonthlyReportEmail({
               ) : (
                 <>
                   <span>
-                    {enquiryRate
-                      ? `${enquiryRate} of chats`
-                      : "— (rate requires full-month coverage)"}
+                    {formatRateLabel(
+                      enquiryRate,
+                      "chats",
+                      coverage.enquiry_referred,
+                      coverage.chat_started,
+                    )}
                   </span>
                   <span style={localStyles.metricDetail}>
                     {formatUrgencySplit(primary.byUrgency.enquiry_referred)}
@@ -545,9 +566,12 @@ export default function AnalyticsMonthlyReportEmail({
               ) : (
                 <>
                   <span>
-                    {paidRate
-                      ? `${paidRate} of enquiries`
-                      : "— (rate requires full-month coverage)"}
+                    {formatRateLabel(
+                      paidRate,
+                      "enquiries",
+                      coverage.payment_completed,
+                      coverage.enquiry_referred,
+                    )}
                   </span>
                   <span style={localStyles.metricDetail}>
                     {formatUrgencySplit(primary.byUrgency.payment_completed)}
@@ -576,9 +600,12 @@ export default function AnalyticsMonthlyReportEmail({
               ) : (
                 <>
                   <span>
-                    {bookedRate
-                      ? `${bookedRate} of paid consultations`
-                      : "— (rate requires full-month coverage)"}
+                    {formatRateLabel(
+                      bookedRate,
+                      "paid consultations",
+                      coverage.appointment_booked,
+                      coverage.payment_completed,
+                    )}
                   </span>
                   <span style={localStyles.metricDetail}>
                     Online bookings (urgent matters route to direct firm
@@ -594,26 +621,17 @@ export default function AnalyticsMonthlyReportEmail({
         </tbody>
       </table>
 
-      {hasPartialMetric && (
-        <Text style={localStyles.footnote}>
-          * Partial month: tracked from {fullFunnelCutoverLabel}
-          {coverage.chat_started === "partial"
-            ? ` (conversations started tracked from ${chatCutoverLabel})`
-            : ""}
-          . Earlier activity in {monthLabel} is not tracked and is not zero.
-          Conversion rates show — until full-month coverage is available.
-        </Text>
+      {hasPartialMetric && partialFootnote && (
+        <Text style={localStyles.footnote}>{partialFootnote}</Text>
       )}
 
-      {hasUntrackedMetric && !hasPartialMetric && (
+      {hasUntrackedMetric && (
         <Text style={localStyles.footnote}>
           Metrics marked &ldquo;Not tracked&rdquo; were not yet instrumented
           during {monthLabel} and represent pre-tracking gaps rather than zero
           activity.
         </Text>
       )}
-
-      {istCompanionPlacement === "inline-beside-sydney" && istBlock}
 
       {placementRows.length > 0 && (
         <>
@@ -642,7 +660,9 @@ export default function AnalyticsMonthlyReportEmail({
                     <td style={localStyles.tdNum}>
                       {formatMetricCell(
                         counts.chat_started,
-                        coverage.chat_started,
+                        isLegacy
+                          ? coverage.chat_started
+                          : coverage.placement_split,
                       )}
                     </td>
                     <td style={localStyles.tdNum}>
@@ -681,7 +701,7 @@ export default function AnalyticsMonthlyReportEmail({
 
       <Hr style={styles.divider} />
 
-      {istCompanionPlacement === "bottom-reconciliation" && istBlock}
+      {istBlock}
 
       <Text style={styles.footer}>
         Prepared automatically for internal review from Ask Banjo aggregate

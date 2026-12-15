@@ -128,7 +128,6 @@ export async function GET(request: Request) {
         react: AnalyticsMonthlyReportEmail({
           summary,
           month,
-          istCompanionPlacement: "bottom-reconciliation",
         }),
       },
       { event: "sendAnalyticsMonthlyReport" },

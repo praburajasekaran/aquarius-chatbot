@@ -175,7 +175,6 @@ describe("monthly Ask Banjo analytics email cron route and schedule", () => {
     vi.unstubAllEnvs();
   });
 
-  // Source: AQC2-8 approved plan (vercel.json 30 3 1 * * UTC, weekly cron untouched)
   it("registers 30 3 1 * * UTC in vercel.json and leaves weekly analytics-report untouched", () => {
     const raw = readFileSync(path.join(process.cwd(), "vercel.json"), "utf8");
     const parsed = JSON.parse(raw) as {
@@ -191,7 +190,6 @@ describe("monthly Ask Banjo analytics email cron route and schedule", () => {
     });
   });
 
-  // Source: AQC2-8 approved plan (CRON_SECRET auth: 500 unset, 401 mismatch)
   it("enforces CRON_SECRET with 500 when unset and 401 on invalid bearer token", async () => {
     vi.stubEnv("CRON_SECRET", "");
     const misconfigured = await monthlyReportGet(
@@ -211,7 +209,6 @@ describe("monthly Ask Banjo analytics email cron route and schedule", () => {
     expect(mocks.sendAndLog).not.toHaveBeenCalled();
   });
 
-  // Source: AQC2-8 approved plan (default-disabled gate, zero sends)
   it("stays disabled by default with zero Resend sends even when other email env vars are set", async () => {
     vi.stubEnv("ANALYTICS_MONTHLY_REPORT_DELIVERY_ENABLED", "");
     vi.stubEnv("FIRM_NOTIFY_EMAIL", "firm@aquariuslawyers.com.au");
@@ -235,7 +232,6 @@ describe("monthly Ask Banjo analytics email cron route and schedule", () => {
     expect(mocks.sendAndLog).not.toHaveBeenCalled();
   });
 
-  // Source: Captain request & AQC2-8 approved plan (strict prabu@paretoid.com allowlist)
   it("refuses missing or non-allowlisted recipients and never falls back to FIRM_NOTIFY_EMAIL or ANALYTICS_REPORT_EMAIL", async () => {
     vi.stubEnv("ANALYTICS_MONTHLY_REPORT_DELIVERY_ENABLED", "true");
     vi.stubEnv("RESEND_FROM_EMAIL", "Aquarius <noreply@aquariuslawyers.com.au>");
@@ -268,7 +264,6 @@ describe("monthly Ask Banjo analytics email cron route and schedule", () => {
     errSpy.mockRestore();
   });
 
-  // Source: AQC2-8 approved plan (atomic Redis NX dedupe 45d TTL, 503 fail-closed, rollback on send error)
   it("acquires 45-day Redis NX monthly lock, fails closed on outage, skips duplicates, and rolls back on send error", async () => {
     vi.stubEnv("ANALYTICS_MONTHLY_REPORT_DELIVERY_ENABLED", "true");
     vi.stubEnv("RESEND_FROM_EMAIL", "Aquarius <noreply@aquariuslawyers.com.au>");
@@ -345,7 +340,6 @@ describe("monthly Ask Banjo analytics email cron route and schedule", () => {
 });
 
 describe("AnalyticsMonthlyReportEmail template rendering", () => {
-  // Source: Captain request & AQC2-8 approved plan (full month, bottom IST footer, zero PII, showFooter=false)
   it("renders full-month Jan 2027 report with client-friendly summary, urgency split, bottom IST reconciliation, and zero PII", async () => {
     const summary = buildSummaryFixture({
       from: "2027-01-01",
@@ -363,7 +357,6 @@ describe("AnalyticsMonthlyReportEmail template rendering", () => {
       AnalyticsMonthlyReportEmail({
         summary,
         month: "2027-01",
-        istCompanionPlacement: "bottom-reconciliation",
       }),
     );
 
@@ -390,7 +383,6 @@ describe("AnalyticsMonthlyReportEmail template rendering", () => {
     expect(plainText).not.toMatch(/calendly\.com/i);
   });
 
-  // Source: AQC2-8 approved plan (unknown urgency shown only if > 0)
   it("shows unknown urgency count only when greater than zero", async () => {
     const summary = buildSummaryFixture({
       from: "2027-01-01",
@@ -412,7 +404,6 @@ describe("AnalyticsMonthlyReportEmail template rendering", () => {
     expect(html).not.toContain("0 unknown");
   });
 
-  // Source: AQC2-8 approved plan (Dec 2026 partial month, legacy_unsplit label, separate manual_backfill)
   it("renders Dec 2026 partial-month gaps without misleading rates, labels legacy_unsplit clearly, and isolates manual_backfill", async () => {
     const summary = buildSummaryFixture({
       from: "2026-12-01",
@@ -446,6 +437,8 @@ describe("AnalyticsMonthlyReportEmail template rendering", () => {
     );
 
     expect(html).toContain("Recorded before site breakdown went live");
+    expect(html).toContain("34*");
+    expect(html).toContain(">28<");
     expect(html).toContain("14*");
     expect(html).toContain("Partial month (tracked from 15 Dec 2026)");
     expect(html).toContain("earlier activity in December 2026 is not tracked and is not zero");
@@ -457,7 +450,6 @@ describe("AnalyticsMonthlyReportEmail template rendering", () => {
     expect(html).not.toContain(">76<");
   });
 
-  // Source: AQC2-8 approved plan (untracked pre-cutover month never renders as 0)
   it("renders Not tracked instead of 0 for pre-cutover months", async () => {
     const summary = buildSummaryFixture({
       from: "2026-09-01",
@@ -474,29 +466,40 @@ describe("AnalyticsMonthlyReportEmail template rendering", () => {
     expect(html).not.toContain("Chats: <strong>0</strong>");
   });
 
-  it("supports inline-beside-sydney IST companion placement when requested", async () => {
+  it("renders plain em-dash for zero denominators in full-coverage months without claiming incomplete coverage", async () => {
     const summary = buildSummaryFixture({
       from: "2027-01-01",
       to: "2027-01-31",
-      totals: {
-        chat_started: 10,
-        enquiry_referred: 4,
-        payment_completed: 2,
-        appointment_booked: 2,
-      },
+      totals: zeroTotals(),
     });
 
     const html = await render(
-      AnalyticsMonthlyReportEmail({
-        summary,
-        month: "2027-01",
-        istCompanionPlacement: "inline-beside-sydney",
-      }),
+      AnalyticsMonthlyReportEmail({ summary, month: "2027-01" }),
     );
 
-    const istIdx = html.indexOf("Internal reconciliation — Asia/Kolkata (IST)");
-    const placementIdx = html.indexOf("Performance by Website Placement");
-    expect(istIdx).toBeGreaterThan(-1);
-    expect(placementIdx).toBeGreaterThan(istIdx);
+    expect(html).not.toContain("rate requires full-month coverage");
+    expect(html).toContain("<span>—</span>");
+  });
+
+  it("renders both partial chat cutover and Not tracked footnotes in mixed Oct 2026 without citing Dec 15 as partial", async () => {
+    const summary = buildSummaryFixture({
+      from: "2026-10-01",
+      to: "2026-10-31",
+      totals: {
+        chat_started: 7,
+        enquiry_referred: 0,
+        payment_completed: 0,
+        appointment_booked: 0,
+      },
+      legacyChats: 7,
+    });
+
+    const html = await render(
+      AnalyticsMonthlyReportEmail({ summary, month: "2026-10" }),
+    );
+
+    expect(html).toContain("* Partial month: conversations started tracked from 21 Oct 2026.");
+    expect(html).toContain("represent pre-tracking gaps rather than zero activity");
+    expect(html).not.toContain("* Partial month: tracked from 15 Dec 2026.");
   });
 });

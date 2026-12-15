@@ -14,7 +14,6 @@ import {
 import { getLocalDateBoundsUtc, PRIMARY_TIMEZONE } from "@/lib/analytics/reporting";
 
 describe("analytics deploy cutover coverage classification", () => {
-  // Source: AQC2-8 approved plan (verified Vercel production deploy cutovers)
   it("encodes verified production deploy cutover timestamps separate from PR merge times", () => {
     expect(CHAT_STARTED_CUTOVER_UTC).toBe("2026-10-20T16:18:10Z");
     expect(CHAT_STARTED_DEPLOY_ID).toBe("7205051018");
@@ -28,7 +27,6 @@ describe("analytics deploy cutover coverage classification", () => {
     );
   });
 
-  // Source: AQC2-8 approved plan (untracked, partial, full across calendar months)
   it("classifies Sydney calendar months before, across, and after production deploy cutovers", () => {
     const sep2026 = getLocalDateBoundsUtc("2026-09-01", "2026-09-30", PRIMARY_TIMEZONE);
     expect(getWindowCoverage(sep2026.startUtcIso, sep2026.endUtcIso)).toEqual({
@@ -102,7 +100,6 @@ describe("analytics deploy cutover coverage classification", () => {
     ).toBe("untracked");
   });
 
-  // Source: AQC2-8 approved plan (conversion rates only on full matching coverage)
   it("computes conversion rates only when numerator and denominator both have full coverage and denominator > 0", () => {
     const valid = computeConversionRate({
       numerator: 26,
