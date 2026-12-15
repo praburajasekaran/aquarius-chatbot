@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   cancelEmailReminder: vi.fn(),
   logActivity: vi.fn(),
   sendToZapier: vi.fn(),
+  recordPaymentCompletedEvent: vi.fn(),
 }));
 
 vi.mock("@/lib/kv", () => ({
@@ -73,6 +74,10 @@ vi.mock("@/lib/zapier", () => ({
   sendToZapier: mocks.sendToZapier,
 }));
 
+vi.mock("@/lib/analytics/events", () => ({
+  recordPaymentCompletedEvent: mocks.recordPaymentCompletedEvent,
+}));
+
 import { handleIntakePaid } from "@/lib/intake/handle-paid";
 
 function intake(overrides: Partial<IntakeRecord> = {}): IntakeRecord {
@@ -115,6 +120,7 @@ describe("handleIntakePaid Smokeball fan-out", () => {
     mocks.cancelEmailReminder.mockResolvedValue(undefined);
     mocks.logActivity.mockResolvedValue(undefined);
     mocks.sendFirmIntegrationAlertEmail.mockResolvedValue(undefined);
+    mocks.recordPaymentCompletedEvent.mockResolvedValue(true);
   });
 
   it("sends create-matter Zap payload after the paid intake is claimed", async () => {
@@ -195,6 +201,7 @@ describe("handleIntakePaid Smokeball fan-out", () => {
     );
     expect(mocks.revokeTokenByHash).not.toHaveBeenCalled();
     expect(mocks.sendToZapier).not.toHaveBeenCalled();
+    expect(mocks.recordPaymentCompletedEvent).not.toHaveBeenCalled();
   });
 
   it("alerts the firm when create-matter Zap fails after retry", async () => {
@@ -241,5 +248,9 @@ describe("handleIntakePaid Smokeball fan-out", () => {
     const receiptJson = JSON.stringify(receiptCall?.[0].react);
     expect(receiptJson).toContain("https://calendly.test/book");
     expect(receiptJson).toContain("utm_content=sess-1");
+    expect(mocks.recordPaymentCompletedEvent).toHaveBeenCalledWith({
+      sessionId: "sess-1",
+      urgency: "non-urgent",
+    });
   });
 });

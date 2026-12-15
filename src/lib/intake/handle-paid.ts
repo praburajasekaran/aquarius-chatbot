@@ -20,6 +20,7 @@ import PaymentReceipt from "@/lib/email/payment-receipt";
 import { BRANDING } from "@/lib/branding";
 import { cancelEmailReminder } from "@/lib/email-reminders/dispatch";
 import { logActivity } from "@/lib/digest/activity-log";
+import { recordPaymentCompletedEvent } from "@/lib/analytics/events";
 
 const DEDUPE_TTL_SECONDS = 60 * 60 * 24 * 7;
 const RECEIPT_SENT_TTL_SECONDS = 60 * 60 * 24 * 30;
@@ -297,6 +298,11 @@ export async function handleIntakePaid(
   // Best-effort: missing intake just means we send a receipt without an
   // urgency-specific next-step block.
   const intake = await getIntake(sessionId);
+
+  await recordPaymentCompletedEvent({
+    sessionId,
+    urgency: intake?.urgency ?? null,
+  });
 
   // Pre-fetch the stored transcript so both the client receipt and the firm
   // notification can include it. Failure here is non-fatal — both emails

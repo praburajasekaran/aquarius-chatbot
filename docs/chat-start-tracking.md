@@ -1,39 +1,48 @@
-# Chat-start tracking
+# Ask Banjo durable count tracking
 
-`chat_started` means the chat API accepted a nonblank first visitor message with a session ID. A welcome-chip selection counts as a message. Opening, automatically opening, minimizing, and restoring the widget do not count. A new conversation after **End chat** counts separately.
+Ask Banjo persists four non-PII server-side conversion counts in Upstash Redis with no expiry and archives monthly aggregate snapshots to private Vercel Blob.
 
-The server inserts a SHA-256 hash of the session ID and its first-message timestamp into a Redis sorted set. `ZADD NX` makes concurrent requests and retries count once. The set has no expiry. Session deletion does not remove its entries. Production, preview, and local development use separate keys.
+## Tracked metrics
 
-| Environment | Redis key |
-| --- | --- |
-| Production | `analytics:chat-starts:production` |
-| Preview | `analytics:chat-starts:preview` |
-| Local development | `analytics:chat-starts:development` |
+| Metric | Server hook | Dedupe key (SHA-256) | Redis sorted set | Stored metadata |
+| --- | --- | --- | --- | --- |
+| `chat_started` | `POST /api/chat` (`src/lib/chat-starts.ts`) on first nonblank visitor message | `sha256(sessionId)` | `analytics:chat-starts:${env}` | `placement` (pre-deploy rows read as `legacy_unsplit`) |
+| `enquiry_referred` | `selectUrgency` (`src/lib/tools/select-urgency.ts`) after `createIntake` | `sha256(sessionId)` | `analytics:v1:${env}:enquiry_referred` | `placement`, `urgency` |
+| `payment_completed` | `handleIntakePaid` (`src/lib/intake/handle-paid.ts`) after atomic claim | `sha256(sessionId)` | `analytics:v1:${env}:payment_completed` | `placement`, `urgency` |
+| `appointment_booked` | HMAC-verified `POST /api/webhooks/calendly` on `invitee.created` | `sha256(invitee.uri)` | `analytics:v1:${env}:appointment_booked` | `placement` |
 
-Read the production total with `ZCARD analytics:chat-starts:production`. Read a date range with `ZCOUNT analytics:chat-starts:production <start-ms> <end-ms>`. Timestamps use Unix milliseconds. No chat text, name, email, phone, or source URL is stored in these records.
+Each write runs an atomic Lua `EVAL` (`ZADD NX` + `HSET` on first insert) storing canonical UTC epoch milliseconds and closed-enum metadata only. No chat text, names, emails, phone numbers, raw URLs, or raw session IDs are stored in analytics records.
 
-The first insertion also schedules a Vercel Analytics `chat_started` event. Its response carries `X-Chat-Started: 1`. The iframe forwards that signal to its configured parent origin. Both launchers push `{ event: "chat_started" }` to the host page's data layer. New conversations in the same browser tab are supported.
+Production (`production`), preview (`preview`), and local development (`development`) use isolated key namespaces based on `VERCEL_ENV`.
+
+## Placement attribution
+
+`leadSourceUrl` is classified into a closed enum (`criminal_defence`, `main_site_criminal`, `main_site_other`, `other`, `unknown`) and cached for 30 days under `analytics:v1:${env}:session-placement:${sha256(sessionId)}` and `analytics:v1:${env}:attr-placement:${attrToken}`.
+
+`sendClientInquiryEmail` appends a purpose-scoped opaque `utm_content=attr_<hash>` token to its Calendly link so email-resumed bookings retain placement attribution without exposing raw session IDs in Calendly URLs.
+
+## Read-only summary API
+
+`GET /api/analytics/summary` returns aggregate counts only (zero hashes or PII) with `Cache-Control: no-store`.
+
+- Auth: `Authorization: Bearer <ANALYTICS_READ_TOKEN>` verified via `crypto.timingSafeEqual` (500 if unset, 401 on mismatch).
+- Query parameters:
+  - `from=YYYY-MM-DD&to=YYYY-MM-DD` (inclusive local dates, max 366 days) OR `preset=today|yesterday|last_7_days|last_30_days|this_month|last_month` (default `last_30_days`).
+  - `format=json|csv` (default `json`).
+  - `includeBackfill=true|false` (default `true`; returns any separate `source: "manual_backfill"` baseline in its own block without mixing it into live counts).
+- Timezones: primary totals and daily rows use DST-aware `Australia/Sydney` half-open UTC bounds `[startUtcIso, endUtcIso)` with an `Asia/Kolkata` (IST) companion block.
+
+## Monthly archive and weekly digest crons
+
+- `GET /api/cron/analytics-archive` (`0 1 1 * *` UTC, `CRON_SECRET`): writes the previous completed Sydney month's non-PII aggregate JSON to private Vercel Blob at `analytics-archive/${env}/YYYY-MM.json`. `upload-cleanup` excludes `analytics-archive/` so archives are retained indefinitely.
+- `GET /api/cron/analytics-report` (`0 0 * * 1` UTC, `CRON_SECRET`): weekly Sydney/IST Resend summary email. Delivery is disabled by default (`ANALYTICS_REPORT_DELIVERY_ENABLED` must be `"true"` with a verified internal `ANALYTICS_REPORT_EMAIL`).
 
 ## Connect Google Analytics
 
-In the host website's Google Tag Manager container, create a **Custom Event** trigger for `chat_started`. Create a **Google Analytics: GA4 Event** tag with event name `chat_started`. Select the Google tag for the intended GA4 property and attach that trigger. Verify the event in Tag Assistant and GA4 DebugView before publishing the container.
+In the host website's Google Tag Manager container, create a **Custom Event** trigger for `chat_started` and a **Google Analytics: GA4 Event** tag for `chat_started`. The first insertion schedules a Vercel Analytics `chat_started` event and sets `X-Chat-Started: 1`, which the iframe forwards to configured parent origins so both launchers push `{ event: "chat_started" }` to `dataLayer`.
 
-The data-layer event alone does not create a GA4 tag. The chatbot deployment and the GTM container publication are separate operations. The currently inspected public container is `GTM-TXZ3P499`.
+The live website loads `https://aquarius-chatbot-nine.vercel.app/embed.js` from Vercel project `prj_pGC9O4sl9KcrqghtzmyGNoeg0yH0` in team `team_ss8RnktQSjAFOgEWny1K5wJ5`.
 
-The verified Criminal Defence web stream uses measurement ID `G-G2FKLXHS72`, stream ID `15323708714`, and property ID `547028679`. The prepared tag is **GA4 - Chat started**, with a **Chat started** custom-event trigger for the exact event name `chat_started`.
+## Failure isolation
 
-GTM rejected the trigger save on 20 October 2026 with HTTP 400 and `errorCode: 3`, without an explanatory message. The tag and trigger were not saved or published. The editor remains a review preview, not a completed workspace change.
-
-The live website loads `https://aquarius-chatbot-nine.vercel.app/embed.js`. Its production Vercel project is `prj_pGC9O4sl9KcrqghtzmyGNoeg0yH0` in team `team_ss8RnktQSjAFOgEWny1K5wJ5`. The original checkout's `.vercel/project.json` points to an older project in another team. Deploy this change to the live project.
-
-## Limits
-
-Counting starts when this code reaches production. There is no historical backfill. Resumed conversations with more than one visitor message are excluded. A conversation restored with only one visitor message can be counted on its next continuation after deployment.
-
-If Redis is unavailable, the chat continues and that start can be missed. If the first response is lost, the Redis total remains correct, but the host-page event can be missed. Blocked browser analytics and Vercel Analytics failures do not remove Redis records. Redis persistence and backups still determine how durable these records are.
-
-## Implementation choices
-
-A browser-only flag cannot prevent duplicate counts across tabs and retries. A Redis insert followed by a separate counter increment can leave the counter wrong after a partial failure. A single sorted set stores the timestamp and supplies the total atomically.
-
-The work uses one implementation owner because the API response header, iframe bridge, and two launcher consumers share one event contract. There are no independent code workstreams. Tests cover duplicate requests, a new conversation, empty messages, Redis failure, environment separation, and trusted host-page forwarding.
+All analytics writes catch Redis errors, log a warning to `ops-events`, and fail open so analytics outages never block chat, intake, payment, or Calendly webhooks.
