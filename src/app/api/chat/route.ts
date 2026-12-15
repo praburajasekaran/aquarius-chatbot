@@ -235,7 +235,10 @@ export async function POST(req: Request) {
   });
 
   const response = result.toUIMessageStreamResponse();
-  if (await recordChatStart(sessionId, messages, leadSourceUrl)) {
+  const started = leadSourceUrl
+    ? await recordChatStart(sessionId, messages, leadSourceUrl)
+    : await recordChatStart(sessionId, messages);
+  if (started) {
     response.headers.set("X-Chat-Started", "1");
     after(async () => {
       try {
