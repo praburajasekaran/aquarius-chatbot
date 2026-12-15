@@ -7,23 +7,38 @@ const redisMocks = vi.hoisted(() => {
   const kv = new Map<string, unknown>();
 
   const evalFn = vi.fn(
-    async (_script: string, keys: string[], args: string[]) => {
+    async (script: string, keys: string[], args: string[]) => {
       const [zsetKey, metaKey] = keys;
       const [scoreStr, member, metaJson] = args;
+      const usesZaddNx = /redis\.call\(\s*['"]ZADD['"]\s*,\s*KEYS\[1\]\s*,\s*['"]NX['"]\s*,\s*ARGV\[1\]\s*,\s*ARGV\[2\]\s*\)/.test(
+        script,
+      );
+      const usesConditionalHset = /if\s+added\s*==\s*1\s+then[\s\S]*redis\.call\(\s*['"]HSET['"]\s*,\s*KEYS\[2\]\s*,\s*ARGV\[2\]\s*,\s*ARGV\[3\]\s*\)[\s\S]*end/.test(
+        script,
+      );
+      const usesAnyHset = /redis\.call\(\s*['"]HSET['"]/.test(script);
+
       let zset = zsets.get(zsetKey);
       if (!zset) {
         zset = new Map();
         zsets.set(zsetKey, zset);
       }
-      if (zset.has(member)) return 0;
-      zset.set(member, Number(scoreStr));
-      let hash = hashes.get(metaKey);
-      if (!hash) {
-        hash = new Map();
-        hashes.set(metaKey, hash);
+      const existed = zset.has(member);
+      if (usesZaddNx && existed) {
+        return 0;
       }
-      hash.set(member, metaJson);
-      return 1;
+      zset.set(member, Number(scoreStr));
+      const added = existed ? 0 : 1;
+
+      if (usesConditionalHset ? added === 1 : usesAnyHset) {
+        let hash = hashes.get(metaKey);
+        if (!hash) {
+          hash = new Map();
+          hashes.set(metaKey, hash);
+        }
+        hash.set(member, metaJson);
+      }
+      return usesZaddNx ? 1 : added;
     },
   );
 

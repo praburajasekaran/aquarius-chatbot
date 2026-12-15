@@ -180,10 +180,11 @@ describe("DST-aware Sydney primary + IST companion analytics reporting", () => {
     warn.mockRestore();
   });
 
-  it("validates date ranges and computes previous completed Sydney month", () => {
+  it("validates date ranges in O(1) including huge spans and computes previous completed Sydney month", () => {
     expect(resolveDateRange({ from: "2026-02-30", to: "2026-03-01" }).ok).toBe(false);
     expect(resolveDateRange({ from: "2026-10-10", to: "2026-10-01" }).ok).toBe(false);
     expect(resolveDateRange({ preset: "unknown_preset" }).ok).toBe(false);
+    expect(resolveDateRange({ from: "0100-01-01", to: "9999-12-31" }).ok).toBe(false);
 
     const prev = getPreviousCompletedSydneyMonth(new Date("2026-11-01T01:00:00.000Z"));
     expect(prev).toEqual({

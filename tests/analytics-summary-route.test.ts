@@ -165,4 +165,19 @@ describe("GET /api/analytics/summary", () => {
     expect(csvText).toContain("live_total,Australia/Sydney");
     expect(csvText).toContain("live_total,Asia/Kolkata");
   });
+
+  it("returns structured 503 JSON with Cache-Control: no-store when storage read fails", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.getAnalyticsSummary.mockRejectedValueOnce(new Error("upstash read timeout"));
+
+    const res = await GET(
+      new Request("https://app.test/api/analytics/summary?from=2026-10-25&to=2026-10-25", {
+        headers: { Authorization: "Bearer secret-read-token-123" },
+      }),
+    );
+    expect(res.status).toBe(503);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(await res.json()).toEqual({ error: "storage_unavailable" });
+    errSpy.mockRestore();
+  });
 });

@@ -10,14 +10,26 @@ const { starts, meta, kv, evalFn, setFn, getFn } = vi.hoisted(() => {
     starts,
     meta,
     kv,
-    evalFn: vi.fn(async (_script: string, keys: string[], args: string[]) => {
+    evalFn: vi.fn(async (script: string, keys: string[], args: string[]) => {
       const [zsetKey, metaKey] = keys;
       const [scoreStr, member, metaJson] = args;
+      const usesZaddNx = /redis\.call\(\s*['"]ZADD['"]\s*,\s*KEYS\[1\]\s*,\s*['"]NX['"]\s*,\s*ARGV\[1\]\s*,\s*ARGV\[2\]\s*\)/.test(
+        script,
+      );
+      const usesConditionalHset = /if\s+added\s*==\s*1\s+then[\s\S]*redis\.call\(\s*['"]HSET['"]\s*,\s*KEYS\[2\]\s*,\s*ARGV\[2\]\s*,\s*ARGV\[3\]\s*\)[\s\S]*end/.test(
+        script,
+      );
+      const usesAnyHset = /redis\.call\(\s*['"]HSET['"]/.test(script);
+
       const id = `${zsetKey}:${member}`;
-      if (starts.has(id)) return 0;
+      const existed = starts.has(id);
+      if (usesZaddNx && existed) return 0;
       starts.set(id, Number(scoreStr));
-      meta.set(`${metaKey}:${member}`, metaJson);
-      return 1;
+      const added = existed ? 0 : 1;
+      if (usesConditionalHset ? added === 1 : usesAnyHset) {
+        meta.set(`${metaKey}:${member}`, metaJson);
+      }
+      return usesZaddNx ? 1 : added;
     }),
     setFn: vi.fn(async (key: string, value: unknown) => {
       kv.set(key, value);

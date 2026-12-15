@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { render } from "@react-email/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -46,7 +47,6 @@ import {
   createCalendlyAttributionToken,
   getPlacementByAttributionToken,
   getSessionPlacement,
-  hashSessionId,
   isCalendlyAttributionToken,
   persistSessionPlacement,
   resolveSessionPlacement,
@@ -101,13 +101,21 @@ describe("analytics placement classification and opaque attribution", () => {
       expect(kvMocks.store.get(key)?.value).toBe("criminal_defence");
     }
 
+    const expectedSessionHash = createHash("sha256")
+      .update(rawSessionId)
+      .digest("hex");
     expect(keys).toContain(
-      `analytics:v1:production:session-placement:${hashSessionId(rawSessionId)}`,
+      `analytics:v1:production:session-placement:${expectedSessionHash}`,
     );
+    const expectedAttrToken = `attr_${createHash("sha256")
+      .update(`calendly-placement-v1:${rawSessionId}`)
+      .digest("hex")
+      .slice(0, 32)}`;
     const token = createCalendlyAttributionToken(rawSessionId);
+    expect(token).toBe(expectedAttrToken);
     expect(isCalendlyAttributionToken(token)).toBe(true);
     expect(token).not.toContain(rawSessionId);
-    expect(keys).toContain(`analytics:v1:production:attr-placement:${token}`);
+    expect(keys).toContain(`analytics:v1:production:attr-placement:${expectedAttrToken}`);
 
     expect(await getSessionPlacement(rawSessionId)).toBe("criminal_defence");
     expect(await getPlacementByAttributionToken(token)).toBe("criminal_defence");

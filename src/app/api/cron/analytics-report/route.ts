@@ -63,8 +63,25 @@ export async function GET(request: Request) {
   }
 
   const dedupeKey = `analytics:v1:${env}:weekly-report-sent:${from}:${to}`;
-  const alreadySent = await redis.get<string>(dedupeKey).catch(() => null);
-  if (alreadySent) {
+  let claimed: string | null;
+  try {
+    claimed = await redis.set(dedupeKey, now.toISOString(), {
+      nx: true,
+      ex: WEEKLY_SEND_GUARD_TTL_SECONDS,
+    });
+  } catch (err) {
+    console.error("[analytics-report] dedupe lock failed — failing closed", {
+      event: "analytics_report_dedupe_failed",
+      env,
+      err: err instanceof Error ? err.message : String(err),
+    });
+    return NextResponse.json(
+      { error: "storage_unavailable" },
+      { status: 503 },
+    );
+  }
+
+  if (claimed !== "OK") {
     return NextResponse.json({
       status: "skipped",
       reason: "already_sent_for_window",
@@ -73,33 +90,42 @@ export async function GET(request: Request) {
     });
   }
 
-  const summary = await getAnalyticsSummary({
-    from,
-    to,
-    preset: null,
-    includeBackfill: false,
-    env,
-    now,
-  });
+  try {
+    const summary = await getAnalyticsSummary({
+      from,
+      to,
+      preset: null,
+      includeBackfill: false,
+      env,
+      now,
+    });
 
-  await sendAndLog(
-    {
-      from: fromEmail,
-      to: toEmail,
-      subject: `Ask Banjo Weekly Counts — ${from} to ${to}`,
-      react: AnalyticsReportEmail({ summary }),
-    },
-    { event: "sendAnalyticsWeeklyReport" },
-  );
+    await sendAndLog(
+      {
+        from: fromEmail,
+        to: toEmail,
+        subject: `Ask Banjo Weekly Counts — ${from} to ${to}`,
+        react: AnalyticsReportEmail({ summary }),
+      },
+      { event: "sendAnalyticsWeeklyReport" },
+    );
 
-  await redis
-    .set(dedupeKey, now.toISOString(), { ex: WEEKLY_SEND_GUARD_TTL_SECONDS })
-    .catch(() => undefined);
-
-  return NextResponse.json({
-    status: "ok",
-    environment: env,
-    window: { from, to },
-    totals: summary.primary.totals,
-  });
+    return NextResponse.json({
+      status: "ok",
+      environment: env,
+      window: { from, to },
+      totals: summary.primary.totals,
+    });
+  } catch (err) {
+    await redis.del(dedupeKey).catch(() => undefined);
+    console.error("[analytics-report] report generation or send failed", {
+      event: "analytics_report_send_failed",
+      env,
+      err: err instanceof Error ? err.message : String(err),
+    });
+    return NextResponse.json(
+      { error: "report_send_failed" },
+      { status: 500 },
+    );
+  }
 }

@@ -80,12 +80,24 @@ export async function GET(request: Request) {
   const includeBackfillParam = url.searchParams.get("includeBackfill");
   const includeBackfill = includeBackfillParam !== "false";
 
-  const summary = await getAnalyticsSummary({
-    from: range.from,
-    to: range.to,
-    preset: range.preset,
-    includeBackfill,
-  });
+  let summary;
+  try {
+    summary = await getAnalyticsSummary({
+      from: range.from,
+      to: range.to,
+      preset: range.preset,
+      includeBackfill,
+    });
+  } catch (err) {
+    console.error("[analytics-summary] storage read failed", {
+      event: "analytics_summary_storage_failed",
+      err: err instanceof Error ? err.message : String(err),
+    });
+    return NextResponse.json(
+      { error: "storage_unavailable" },
+      { status: 503, headers: NO_STORE_HEADERS },
+    );
+  }
 
   if (format === "csv") {
     const csv = formatSummaryAsCsv(summary);

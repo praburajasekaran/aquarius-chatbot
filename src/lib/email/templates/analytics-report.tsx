@@ -18,6 +18,18 @@ const PLACEMENT_LABELS: Record<(typeof ANALYTICS_READ_PLACEMENTS)[number], strin
   legacy_unsplit: "Pre-deploy (legacy unsplit)",
 };
 
+function formatUrgencyValue(
+  total: number,
+  counts: { urgent: number; non_urgent: number; unknown: number },
+): string {
+  const parts = [
+    `urgent: ${counts.urgent}`,
+    `non-urgent: ${counts.non_urgent}`,
+    ...(counts.unknown > 0 ? [`unknown: ${counts.unknown}`] : []),
+  ];
+  return `${total} (${parts.join(", ")})`;
+}
+
 export default function AnalyticsReportEmail({
   summary,
 }: AnalyticsReportEmailProps) {
@@ -59,11 +71,17 @@ export default function AnalyticsReportEmail({
           { label: "Chats started", value: String(primary.totals.chat_started) },
           {
             label: "Enquiries referred",
-            value: `${primary.totals.enquiry_referred} (urgent: ${primary.byUrgency.enquiry_referred.urgent}, non-urgent: ${primary.byUrgency.enquiry_referred.non_urgent})`,
+            value: formatUrgencyValue(
+              primary.totals.enquiry_referred,
+              primary.byUrgency.enquiry_referred,
+            ),
           },
           {
             label: "Payments completed",
-            value: `${primary.totals.payment_completed} (urgent: ${primary.byUrgency.payment_completed.urgent}, non-urgent: ${primary.byUrgency.payment_completed.non_urgent})`,
+            value: formatUrgencyValue(
+              primary.totals.payment_completed,
+              primary.byUrgency.payment_completed,
+            ),
           },
           {
             label: "Appointments booked",

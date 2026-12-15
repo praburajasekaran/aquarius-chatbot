@@ -263,7 +263,9 @@ export function resolveDateRange(params: {
         error: "Both 'from' and 'to' query parameters are required together (YYYY-MM-DD).",
       };
     }
-    if (!parseIsoDate(params.from) || !parseIsoDate(params.to)) {
+    const fromParsed = parseIsoDate(params.from);
+    const toParsed = parseIsoDate(params.to);
+    if (!fromParsed || !toParsed) {
       return {
         ok: false,
         error: "Invalid date format. Use YYYY-MM-DD for 'from' and 'to'.",
@@ -275,7 +277,13 @@ export function resolveDateRange(params: {
         error: "'from' date must be on or before 'to' date.",
       };
     }
-    const dayCount = enumerateDates(params.from, params.to).length;
+    const msPerDay = 24 * 60 * 60 * 1000;
+    const dayCount =
+      Math.round(
+        (Date.UTC(toParsed.year, toParsed.month - 1, toParsed.day) -
+          Date.UTC(fromParsed.year, fromParsed.month - 1, fromParsed.day)) /
+          msPerDay,
+      ) + 1;
     if (dayCount > MAX_RANGE_DAYS) {
       return {
         ok: false,
